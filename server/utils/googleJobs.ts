@@ -52,7 +52,7 @@ export const getJobCanonicalUrl = (job: Pick<Job, "id" | "title">): string =>
 // How long a job without a parsed deadline stays "fresh" before we treat it as
 // expired. Some sources only put the closing date in the free-text body, so the
 // structured `deadline` column is null and the job would otherwise never expire.
-const STALE_JOB_AFTER_DAYS = 60;
+export const STALE_JOB_AFTER_DAYS = 60;
 
 export const isExpiredJob = (
   job: Pick<Job, "deadline" | "datePosted" | "createdAt">,

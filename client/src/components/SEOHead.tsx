@@ -144,6 +144,8 @@ export default function SEOHead({
         document.head.appendChild(canonicalLink);
       }
       canonicalLink.setAttribute('href', canonicalUrl);
+      document.querySelectorAll('link[rel="alternate"][hreflang="en"], link[rel="alternate"][hreflang="x-default"]')
+        .forEach(link => link.setAttribute("href", canonicalUrl));
     }
 
     let robots = document.querySelector('meta[name="robots"]');

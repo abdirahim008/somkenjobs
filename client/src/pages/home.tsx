@@ -10,7 +10,7 @@ import SEOHead from "@/components/SEOHead";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Grid, List, RefreshCw } from "lucide-react";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { type Job } from "@shared/schema";
 
 interface JobsResponse {
@@ -87,16 +87,23 @@ export default function Home() {
         <div className="max-w-full mx-auto px-2 sm:px-4 lg:px-6">
           <div className="text-center mb-8">
             <h1 className="text-3xl md:text-4xl lg:text-5xl font-bold mb-4">
-              East Africa Jobs - 500+ Humanitarian Career Opportunities
+              Jobs in Somalia, Kenya & East Africa
             </h1>
             <p className="text-white/90 text-lg max-w-4xl mx-auto">
-              Find jobs across Kenya, Somalia, Ethiopia, and Djibouti with leading NGOs, UN agencies, and humanitarian organizations. Browse {data?.stats.totalJobs || '500+'} current opportunities updated daily from ReliefWeb.
+              Find jobs across Kenya, Somalia, Ethiopia, and Djibouti with leading NGOs, UN agencies, and humanitarian organizations. Browse {data ? `${data.stats.totalJobs} current` : "current"} opportunities from employers and trusted job sources.
             </p>
           </div>
 
           <div className="max-w-6xl mx-auto">
             <SearchBar onSearch={handleSearch} />
           </div>
+
+          <nav aria-label="Popular job searches" className="flex flex-wrap justify-center gap-x-5 gap-y-2 mt-4 text-sm">
+            <Link className="text-white underline underline-offset-4" href="/jobs/country/somalia">Jobs in Somalia</Link>
+            <Link className="text-white underline underline-offset-4" href="/ngo-jobs/somalia">NGO jobs in Somalia</Link>
+            <Link className="text-white underline underline-offset-4" href="/un-jobs/somalia">UN jobs in Somalia</Link>
+            <Link className="text-white underline underline-offset-4" href="/jobs/city/mogadishu">Jobs in Mogadishu</Link>
+          </nav>
 
           {/* House advert */}
           <SahanAd slot="infeed" onDark className="mx-auto mt-6 max-w-3xl" />
@@ -141,15 +148,15 @@ export default function Home() {
           {/* Quick Stats */}
           <div className="flex justify-center space-x-8 mt-8 text-sm">
             <div className="text-center">
-              <div className="text-2xl font-bold">{data?.stats.totalJobs || 0}</div>
+              <div className="text-2xl font-bold">{data?.stats.totalJobs ?? "—"}</div>
               <div className="text-white/80">Active Jobs</div>
             </div>
             <div className="text-center">
-              <div className="text-2xl font-bold">{data?.stats.organizations || 0}</div>
+              <div className="text-2xl font-bold">{data?.stats.organizations ?? "—"}</div>
               <div className="text-white/80">Organizations</div>
             </div>
             <div className="text-center">
-              <div className="text-2xl font-bold">{data?.stats.newToday || 0}</div>
+              <div className="text-2xl font-bold">{data?.stats.newToday ?? "—"}</div>
               <div className="text-white/80">New Today</div>
             </div>
           </div>
