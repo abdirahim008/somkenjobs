@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useRoute } from "wouter";
 import { Briefcase, Building2, MapPin, Search } from "lucide-react";
@@ -10,16 +10,8 @@ import SahanAd from "@/components/SahanAd";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { type Job } from "@shared/schema";
-
-interface JobsResponse {
-  jobs: Job[];
-  stats: {
-    totalJobs: number;
-    organizations: number;
-    newToday: number;
-  };
-}
+import { type LandingJobsData } from "@shared/jobLanding";
+import { generateJobSlug } from "@shared/utils";
 
 type LandingKind = "country" | "city" | "ngo" | "ngo-country" | "un" | "un-country" | "sector";
 
@@ -33,7 +25,6 @@ type LandingConfig = {
   contentTitle: string;
   contentBody: string;
   relatedLinks: Array<{ label: string; href: string }>;
-  guideSections: Array<{ title: string; body: string }>;
   faqs: Array<{ question: string; answer: string }>;
 };
 
@@ -42,8 +33,6 @@ const countryNames: Record<string, string> = {
   somalia: "Somalia",
   djibouti: "Djibouti",
   ethiopia: "Ethiopia",
-  uganda: "Uganda",
-  tanzania: "Tanzania",
 };
 
 const sectorNames: Record<string, string> = {
@@ -76,7 +65,7 @@ const cityInfo: Record<string, { name: string; country: string }> = {
   },
 };
 
-function useLandingConfig(): LandingConfig {
+function useLandingConfig(): LandingConfig | undefined {
   const [, countryRoute] = useRoute("/jobs/country/:country");
   const [, cityRoute] = useRoute("/jobs/city/:city");
   const [, sectorRoute] = useRoute("/jobs/sector/:sector");
@@ -133,7 +122,7 @@ function useLandingConfig(): LandingConfig {
     return ngoConfig();
   }
 
-  return ngoConfig();
+  return undefined;
 }
 
 function cityConfig(cityKey: string): LandingConfig {
@@ -173,15 +162,18 @@ function countryConfig(countryKey: string, canonicalPath = `/jobs/country/${coun
     kind: "country",
     title: `Jobs in ${country} | Current Vacancies & Openings | Somken Jobs`,
     h1,
-    description: `Browse current job vacancies in ${country} across health, education, engineering, WASH, logistics, finance, and professional roles. Verified openings with direct application links.`,
+    description: `Browse current job vacancies in ${country} across health, education, engineering, WASH, logistics, finance, and professional roles. Each listing includes application details.`,
     canonicalUrl: `https://somkenjobs.com${canonicalPath}`,
     query: { country },
     contentTitle: `Find current jobs in ${country}`,
     contentBody: `${country} job seekers use Somken Jobs to find current vacancies across health, protection, education, engineering, logistics, WASH, finance, and professional roles. Listings are refreshed from trusted job sources and employer posts, with each opening linking to a detailed job page and official application instructions where available. Use the related links to browse NGO- and UN-specific openings.`,
     relatedLinks: [
-      { label: "NGO Jobs", href: "/ngo-jobs" },
-      { label: "NGO Jobs in Somalia", href: "/ngo-jobs/somalia" },
-      { label: "UN Jobs in Somalia", href: "/un-jobs/somalia" },
+      ...(countryKey === "somalia" || countryKey === "kenya" || countryKey === "djibouti" ? [
+        { label: `NGO Jobs in ${country}`, href: `/ngo-jobs/${countryKey}` },
+        { label: `UN Jobs in ${country}`, href: `/un-jobs/${countryKey}` },
+      ] : [{ label: "NGO Jobs", href: "/ngo-jobs" }, { label: "UN Jobs", href: "/un-jobs" }]),
+      ...(countryKey === "kenya" ? [{ label: "Jobs in Nairobi", href: "/jobs/city/nairobi" }] : []),
+      { label: "Jobs in Mogadishu", href: "/jobs/city/mogadishu" },
       { label: "Jobs in Hargeisa", href: "/jobs/city/hargeisa" },
       { label: "Jobs in Baidoa", href: "/jobs/city/baidoa" },
       { label: "Jobs in Kenya", href: "/jobs/country/kenya" },
@@ -346,22 +338,8 @@ function unCountryConfig(countryKey: "somalia" | "kenya" | "djibouti"): LandingC
   };
 }
 
-function buildGuideContent(topic: string, place: string) {
+function buildGuideContent(topic: string, _place: string) {
   return {
-    guideSections: [
-      {
-        title: `What this ${topic.toLowerCase()} page covers`,
-        body: `This page is a curated career resource for people looking for ${topic.toLowerCase()}. It brings together active listings from employers and trusted job sources, then organizes them with clear job titles, organizations, locations, sectors, dates, and direct links to full job details. The goal is to help candidates quickly compare relevant opportunities without sorting through expired or unrelated pages.`,
-      },
-      {
-        title: `How Somken Jobs keeps ${place} listings useful`,
-        body: `Somken Jobs focuses on current public vacancies and removes or de-emphasizes opportunities that are expired, private, duplicated, or no longer available. Each job detail page is designed to show the employer, deadline, role summary, requirements, and application instructions when they are available, so job seekers can move from discovery to application with fewer dead ends.`,
-      },
-      {
-        title: "How to use this page effectively",
-        body: `Start with the most recent listings, then open each role that matches your sector, experience level, and preferred location. Review the official application instructions carefully, check the deadline, and tailor your CV or cover letter to the employer's requirements. For broader discovery, use the related country, city, NGO, UN, and sector pages linked from this page.`,
-      },
-    ],
     faqs: [
       {
         question: `Are the ${topic.toLowerCase()} listings current?`,
@@ -379,65 +357,109 @@ function buildGuideContent(topic: string, place: string) {
   };
 }
 
-function filterFallbackJobs(jobs: Job[], config: LandingConfig): Job[] {
-  const unTerms = ["un ", "un-", "unicef", "unhcr", "undp", "unops", "wfp", "who", "iom", "un women", "unfpa", "un-habitat", "un habitat", "unon", "unsos"];
+type LandingSnapshot = LandingJobsData & { generatedAt: number };
 
-  if (config.kind === "ngo") {
-    const terms = ["ngo", "non-government", "non government", "humanitarian", "relief", "development", "un ", "unhcr", "unicef", "wfp", "who"];
-    return jobs.filter((job) => {
-      const haystack = `${job.title} ${job.organization} ${job.description} ${job.source}`.toLowerCase();
-      return terms.some((term) => haystack.includes(term));
-    });
+function readLandingSnapshot(path: string): LandingSnapshot | undefined {
+  try {
+    const text = document.getElementById("landing-jobs-data")?.textContent;
+    if (!text) return;
+    const snapshot = JSON.parse(text) as LandingSnapshot;
+    if (snapshot.path === path && Array.isArray(snapshot.jobs) && Number.isFinite(snapshot.generatedAt)) {
+      return snapshot;
+    }
+  } catch {
+    // A missing or stale server snapshot never prevents a fresh API request.
   }
-
-  if (config.kind === "ngo-country") {
-    const terms = ["ngo", "non-government", "non government", "humanitarian", "relief", "development", "un ", "unhcr", "unicef", "wfp", "who"];
-    const country = config.query.country;
-    return jobs.filter((job) => {
-      const haystack = `${job.title} ${job.organization} ${job.description} ${job.source}`.toLowerCase();
-      return job.country === country && terms.some((term) => haystack.includes(term));
-    });
-  }
-
-  if (config.kind === "un") {
-    return jobs.filter((job) => {
-      const haystack = `${job.title} ${job.organization} ${job.description} ${job.source}`.toLowerCase();
-      return unTerms.some((term) => haystack.includes(term));
-    });
-  }
-
-  if (config.kind === "un-country") {
-    const country = config.query.country;
-    return jobs.filter((job) => {
-      const haystack = `${job.title} ${job.organization} ${job.description} ${job.source}`.toLowerCase();
-      return job.country === country && unTerms.some((term) => haystack.includes(term));
-    });
-  }
-
-  if (config.kind === "city") {
-    const city = String(config.query.search || "").toLowerCase();
-    return jobs.filter((job) => String(job.location || "").toLowerCase().includes(city));
-  }
-
-  return jobs;
 }
 
 export default function JobLanding() {
   const config = useLandingConfig();
+  if (!config) {
+    return <main className="max-w-lg mx-auto p-8">
+      <SEOHead title="Job search not found | Somken Jobs" noindex />
+      <h1 className="text-2xl font-bold">Job search not found</h1>
+      <Link href="/jobs" className="text-primary underline">Browse all jobs</Link>
+    </main>;
+  }
+  return <ConfiguredLanding key={config.canonicalUrl} config={config} />;
+}
 
-  const { data, isLoading } = useQuery<JobsResponse>({
-    queryKey: ["/api/jobs", config.query],
-    staleTime: 10 * 60 * 1000,
+function ConfiguredLanding({ config }: { config: LandingConfig }) {
+  const path = new URL(config.canonicalUrl).pathname;
+  const snapshot = readLandingSnapshot(path);
+  const { data, isPending, isError, isFetching, refetch } = useQuery<LandingJobsData>({
+    queryKey: ["/api/jobs/landing", { path }],
+    queryFn: async ({ signal }) => {
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      signal.addEventListener("abort", cancel, { once: true });
+      const timeout = window.setTimeout(cancel, 12_000);
+      try {
+        const response = await fetch(`/api/jobs/landing?path=${encodeURIComponent(path)}`, {
+          signal: controller.signal,
+          credentials: "omit",
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error("Could not load current opportunities");
+        return await response.json();
+      } finally {
+        window.clearTimeout(timeout);
+        signal.removeEventListener("abort", cancel);
+      }
+    },
+    initialData: snapshot,
+    initialDataUpdatedAt: snapshot?.generatedAt,
+    staleTime: 60_000,
+    retry: false,
   });
 
-  const jobs = useMemo(() => {
-    const allJobs = data?.jobs?.filter((job) => !job.type || job.type === "job") || [];
-    return filterFallbackJobs(allJobs, config);
-  }, [data?.jobs, config]);
+  const visibleJobs = data?.jobs || [];
+  const relatedLinks = Array.from(new Map(config.relatedLinks
+    .filter(link => link.href !== path).map(link => [link.href, link])).values());
 
-  const visibleJobs = jobs.slice(0, 20);
-  const organizations = new Set(jobs.map((job) => job.organization)).size;
-  const countries = Array.from(new Set(jobs.map((job) => job.country))).slice(0, 5);
+  // SSR supplies these tags on direct loads. Update them on SPA navigation, and
+  // do not leave an old page's CollectionPage / BreadcrumbList on job details.
+  useEffect(() => {
+    document.querySelectorAll("script[data-landing-seo]").forEach(tag => tag.remove());
+    if (!data) return;
+    const schema = [
+      {
+        "@context": "https://schema.org",
+        "@type": "CollectionPage",
+        name: config.h1,
+        description: config.description,
+        url: config.canonicalUrl,
+        isPartOf: { "@type": "WebSite", name: "Somken Jobs", url: "https://somkenjobs.com/" },
+        mainEntity: {
+          "@type": "ItemList",
+          numberOfItems: data.totalJobs,
+          itemListElement: data.jobs.slice(0, 10).map((job, index) => ({
+            "@type": "ListItem", position: index + 1,
+            url: `https://somkenjobs.com/jobs/${generateJobSlug(job.title, job.id)}`,
+            name: job.title,
+          })),
+        },
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "Home", item: "https://somkenjobs.com/" },
+          { "@type": "ListItem", position: 2, name: "Jobs", item: "https://somkenjobs.com/jobs" },
+          { "@type": "ListItem", position: 3, name: config.h1, item: config.canonicalUrl },
+        ],
+      },
+    ];
+    const tags = schema.map(value => {
+      const tag = document.createElement("script");
+      tag.type = "application/ld+json";
+      tag.setAttribute("data-landing-seo", "");
+      tag.textContent = JSON.stringify(value);
+      document.head.appendChild(tag);
+      return tag;
+    });
+    return () => tags.forEach(tag => tag.remove());
+  }, [config.canonicalUrl, config.description, config.h1, data]);
 
   return (
     <div className="min-h-screen bg-background">
@@ -457,38 +479,32 @@ export default function JobLanding() {
             <h1 className="text-3xl md:text-4xl font-bold mb-4">{config.h1}</h1>
             <p className="text-white/90 text-lg leading-relaxed">{config.description}</p>
             <div className="flex flex-wrap gap-4 mt-6 text-sm">
-              <span className="inline-flex items-center gap-2"><Briefcase className="h-4 w-4" /> {jobs.length || 0} current listings</span>
-              <span className="inline-flex items-center gap-2"><Building2 className="h-4 w-4" /> {organizations || 0} employers</span>
-              {countries.length > 0 && <span className="inline-flex items-center gap-2"><MapPin className="h-4 w-4" /> {countries.join(", ")}</span>}
+              {data ? <>
+                <span className="inline-flex items-center gap-2"><Briefcase className="h-4 w-4" /> {data.totalJobs} current listings</span>
+                <span className="inline-flex items-center gap-2"><Building2 className="h-4 w-4" /> {data.organizations} employers</span>
+                {data.countries.length > 0 && <span className="inline-flex items-center gap-2"><MapPin className="h-4 w-4" /> {data.countries.join(", ")}</span>}
+              </> : <span role="status">{isError ? "Current listing counts unavailable" : "Checking current listings…"}</span>}
             </div>
           </div>
         </div>
       </section>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-        <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-8">
-          <section>
-            <div className="mb-8 space-y-6">
-              {config.guideSections.map((section) => (
-                <Card key={section.title}>
-                  <CardHeader>
-                    <CardTitle>{section.title}</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <p className="text-muted-foreground leading-relaxed">{section.body}</p>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+        <nav className="flex flex-wrap gap-x-4 gap-y-2 text-sm mb-6" aria-label="Related job searches">
+          {relatedLinks.slice(0, 4).map(link =>
+            <Link href={link.href} key={link.href} className="text-primary underline underline-offset-4">{link.label}</Link>
+          )}
+        </nav>
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-8">
+          <section className="min-w-0">
             <div className="mb-6">
               <h2 className="text-2xl font-bold text-foreground mb-2">Latest Openings</h2>
               <p className="text-muted-foreground">
-                {isLoading ? "Loading current opportunities..." : `Showing ${visibleJobs.length} of ${jobs.length} matching jobs.`}
+                {data ? `Showing ${visibleJobs.length} of ${data.totalJobs} matching jobs.` : isError ? "We could not load the latest listings." : "Loading current opportunities…"}
               </p>
             </div>
 
-            {isLoading ? (
+            {isPending ? (
               <div className="space-y-4">
                 {[...Array(5)].map((_, index) => (
                   <div key={index} className="job-card animate-pulse">
@@ -498,11 +514,19 @@ export default function JobLanding() {
                   </div>
                 ))}
               </div>
+            ) : isError && !data ? (
+              <Card>
+                <CardContent className="py-8 text-center" role="alert">
+                  <p className="font-medium">Current opportunities are temporarily unavailable.</p>
+                  <Button className="mt-4" onClick={() => refetch()} disabled={isFetching}>Try again</Button>
+                </CardContent>
+              </Card>
             ) : visibleJobs.length > 0 ? (
               <div className="space-y-4">
                 {visibleJobs.map((job) => (
                   <JobCard key={job.id} job={job} />
                 ))}
+                <Button asChild variant="outline"><Link href="/jobs">Browse all jobs</Link></Button>
               </div>
             ) : (
               <Card>
@@ -516,6 +540,11 @@ export default function JobLanding() {
                 </CardContent>
               </Card>
             )}
+            {isError && data && <p role="status" className="text-sm text-muted-foreground mt-4">Could not refresh listings. <button className="underline" onClick={() => refetch()}>Try again</button></p>}
+            <div className="mt-8 border-t pt-5 text-sm text-muted-foreground leading-relaxed">
+              <h2 className="font-semibold text-base text-foreground mb-2">How to apply</h2>
+              Open a vacancy, check its location, requirements and closing date, then follow the employer's application instructions. <Link href="/career-resources" className="text-primary underline">Career resources</Link> can help with your CV and application.
+            </div>
           </section>
 
           <aside className="space-y-6">
@@ -540,7 +569,7 @@ export default function JobLanding() {
                 <CardTitle>Related Searches</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2">
-                {config.relatedLinks.map((link) => (
+                {relatedLinks.map((link) => (
                   <Link key={link.href} href={link.href} className="block text-sm text-primary hover:underline">
                     {link.label}
                   </Link>

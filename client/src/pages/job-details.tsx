@@ -16,6 +16,7 @@ import SahanStickyAd from "@/components/SahanStickyAd";
 import { type Job } from "@shared/schema";
 import { generateJobOGTitle, generateJobOGDescription } from "@/utils/generateJobOGImage";
 import { generateJobSlug } from "@shared/utils";
+import { countryLandingPath } from "@shared/jobLanding";
 import { sanitizeRichHtml } from "@/lib/sanitizeHtml";
 
 const isExpiredJob = (job: Job) => {
@@ -939,7 +940,7 @@ export default function JobDetails() {
                     <div className="flex flex-col gap-1">
                       <p className="text-foreground">{job.location}, {job.country}</p>
                       <Link
-                        href={`/jobs?country=${encodeURIComponent(job.country)}`}
+                        href={countryLandingPath(job.country) || "/jobs"}
                         className="text-blue-600 hover:text-blue-800 underline text-xs inline-block"
                         data-testid={`link-country-${job.country.toLowerCase().replace(/\s+/g, '-')}`}
                       >
@@ -1392,7 +1393,7 @@ export default function JobDetails() {
                           className="text-blue-600 hover:text-blue-800 underline text-sm font-medium inline-block"
                           data-testid={`similar-jobs-country-${job.country.toLowerCase().replace(/\s+/g, '-')}`}
                         >
-                          → All humanitarian jobs in {job.country}
+                          → All current jobs in {job.country}
                         </Link>
                         <Link
                           href={`/jobs?country=${encodeURIComponent(job.country)}&datePosted=week`}

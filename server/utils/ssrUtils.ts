@@ -1,3 +1,4 @@
+import { countryLandingPath } from "@shared/jobLanding";
 import { type Job } from "@shared/schema";
 import { generateJobSlug } from "@shared/utils";
 import { 
@@ -425,6 +426,12 @@ export function generateHomepageHTML(jobStats: { totalJobs: number; organization
   </header>
 
   <main class="container">
+    <nav aria-label="Popular job searches" style="display:flex;flex-wrap:wrap;gap:16px;margin:0 0 20px;">
+      <a href="/jobs/country/somalia">Jobs in Somalia</a>
+      <a href="/ngo-jobs/somalia">NGO jobs in Somalia</a>
+      <a href="/un-jobs/somalia">UN jobs in Somalia</a>
+      <a href="/jobs/city/mogadishu">Jobs in Mogadishu</a>
+    </nav>
     ${latestJobsSection}
     ${leadingSectorSection}
   </main>
@@ -641,6 +648,13 @@ export function generateJobDetailsHTML(job: Job): string {
       ${applyUrl ? `<a href="${applyUrl}" target="_blank" rel="noopener noreferrer" class="apply-button">Apply Now</a>` : ''}
     </div>`);
   
+  const countryPath = countryLandingPath(job.country);
+  if (isIndexableJob && countryPath) {
+    htmlParts.push(`<nav aria-label="Related job searches" style="margin:16px 0;">
+      <a href="${countryPath}">All current jobs in ${escapeHtml(job.country)}</a>
+    </nav>`);
+  }
+
   // Add Job Description section (H2)
   const cleanDescription = stripTags(job.description);
   htmlParts.push(section(`

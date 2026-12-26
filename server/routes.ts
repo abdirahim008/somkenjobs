@@ -31,6 +31,7 @@ import {
 } from "./utils/ssrUtils";
 import { generateJobsListingSEOMetadata } from "@shared/seoUtils";
 import { jobsCache } from "./services/jobsCache";
+import { createLandingData, getLandingFilter, LANDING_JOB_LIMIT, type LandingJob } from "@shared/jobLanding";
 
 const JWT_SECRET = (() => {
   if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
@@ -465,7 +466,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       const seoLandingPrefixes = ["/jobs/country/", "/jobs/city/", "/jobs/sector/"];
-      if (seoLandingPrefixes.some(prefix => req.path.startsWith(prefix))) {
+      if (seoLandingPrefixes.some(prefix => req.path.toLowerCase().startsWith(prefix))
+        || /^\/jobs\/(somalia|kenya|djibouti)\/?$/i.test(req.path)) {
         return next();
       }
 
@@ -867,6 +869,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error fetching lightweight jobs:", error);
       res.status(500).json({ message: "Failed to fetch jobs" });
+    }
+  });
+
+  // Route-specific landing data: small, public-only payload with accurate counts.
+  // Keep this endpoint above /api/jobs/:id so "landing" is not treated as an ID.
+  app.get("/api/jobs/landing", async (req, res) => {
+    const landingPath = typeof req.query.path === "string" ? req.query.path : "";
+    const filter = getLandingFilter(landingPath);
+    if (!filter) return res.status(404).json({ message: "Landing page not found" });
+    try {
+      const jobs = await storage.getLandingJobs(filter);
+      // Avoid serving outdated private/expired listings from a shared CDN cache.
+      res.setHeader("Cache-Control", "no-store");
+      return res.json(createLandingData(landingPath, jobs));
+    } catch (error) {
+      console.error("Error fetching landing jobs:", error);
+      return res.status(500).json({ message: "Failed to fetch current opportunities" });
     }
   });
 
@@ -1938,7 +1957,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     },
   };
 
-  const renderLandingJobCards = (jobs: any[]) => jobs.slice(0, 10).map((job) => {
+  const renderLandingJobCards = (jobs: LandingJob[]) => jobs.slice(0, LANDING_JOB_LIMIT).map((job) => {
     const jobUrl = `/jobs/${generateJobSlug(job.title, job.id)}`;
     const location = [job.location, job.country].filter(Boolean).join(', ');
     return `
@@ -1947,7 +1966,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           <a href="${jobUrl}" style="color:#005ea8;text-decoration:none;">${escapeHtml(job.title)}</a>
         </h3>
         <p style="margin:0 0 8px;color:#4b5563;"><strong>${escapeHtml(job.organization)}</strong>${location ? ` • ${escapeHtml(location)}` : ''}</p>
-        <p style="margin:0;color:#6b7280;font-size:14px;line-height:1.6;">${escapeHtml(String(job.description || '').replace(/<[^>]*>/g, '').slice(0, 180))}${String(job.description || '').length > 180 ? '...' : ''}</p>
+        <p style="margin:0;color:#6b7280;font-size:14px;line-height:1.6;">${job.deadline ? `Application deadline: ${escapeHtml(new Date(job.deadline).toISOString().slice(0, 10))}` : "See job details for application deadline"}${job.sector ? ` • ${escapeHtml(job.sector)}` : ""}</p>
       </article>`;
   }).join('');
 
@@ -1962,7 +1981,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     h1: string;
     description: string;
     intro: string;
-    jobs: any[];
+    jobs: LandingJob[];
     relatedLinks: Array<{ label: string; href: string }>;
     faqItems: Array<{ question: string; answer: string }>;
   }) => {
@@ -1976,40 +1995,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
         <summary style="font-weight:700;color:#111827;">${escapeHtml(item.question)}</summary>
         <p style="margin:10px 0 0;color:#4b5563;line-height:1.7;">${escapeHtml(item.answer)}</p>
       </details>`).join('');
-    const guideSections = [
-      {
-        title: `What this ${h1.toLowerCase()} page covers`,
-        body: `This page is a focused career resource for people searching for ${h1.toLowerCase()}. It brings together active listings from employers and trusted job sources, then organizes them with clear job titles, organizations, locations, sectors, dates, and direct links to full job details. Candidates can compare relevant opportunities without sorting through expired or unrelated pages.`,
-      },
-      {
-        title: 'How Somken Jobs keeps listings useful',
-        body: 'Somken Jobs focuses public job pages on current vacancies and filters out private, expired, duplicated, or unavailable opportunities where possible. Each job detail page is designed to show the employer, deadline, role summary, requirements, and application instructions when they are available, so candidates can move from discovery to application with fewer dead ends.',
-      },
-      {
-        title: 'How to use this page effectively',
-        body: 'Start with the most recent listings, then open each role that matches your sector, experience level, and preferred location. Review the official application instructions carefully, check the deadline, and tailor your CV or cover letter to the employer requirements. For broader discovery, use the related country, city, NGO, UN, and sector pages linked from this page.',
-      },
-    ].map((section) => `
-      <section style="border:1px solid #e5e7eb;border-radius:8px;background:#fff;padding:18px;margin:0 0 16px;">
-        <h2 style="font-size:22px;margin:0 0 10px;">${escapeHtml(section.title)}</h2>
-        <p style="color:#4b5563;line-height:1.7;margin:0;">${escapeHtml(section.body)}</p>
-      </section>`).join('');
-
     return `
+      <style>
+        .landing-ssr-grid { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:28px; }
+        @media (max-width: 850px) { .landing-ssr-grid { grid-template-columns:minmax(0,1fr); } }
+      </style>
       <main style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f8fafc;color:#111827;">
         <section style="background:#0077B5;color:#fff;padding:42px 20px;">
           <div style="max-width:1120px;margin:0 auto;">
             <p style="margin:0 0 10px;font-size:14px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;">Somken Jobs</p>
             <h1 style="margin:0 0 14px;font-size:38px;line-height:1.15;">${escapeHtml(h1)}</h1>
             <p style="max-width:820px;margin:0;font-size:18px;line-height:1.7;">${escapeHtml(description)}</p>
+            <p style="margin:12px 0 0;">${jobs.length} current listings · ${new Set(jobs.map(job => job.organization)).size} employers</p>
           </div>
         </section>
-        <section style="max-width:1120px;margin:0 auto;padding:34px 20px;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:28px;">
-          <div>
-            ${guideSections}
-            <h2 style="font-size:26px;margin:0 0 12px;">Latest matching jobs</h2>
-            <p style="color:#4b5563;line-height:1.7;margin:0 0 22px;">${escapeHtml(intro)}</p>
+        <section class="landing-ssr-grid" style="max-width:1120px;margin:0 auto;padding:34px 20px;">
+          <div style="min-width:0;overflow-wrap:anywhere;">
+            <h2 style="font-size:26px;margin:0 0 12px;">Latest openings</h2>
+            <p style="color:#4b5563;margin:0 0 16px;">Showing ${Math.min(jobs.length, LANDING_JOB_LIMIT)} of ${jobs.length} matching jobs.</p>
             ${jobCards}
+            <p style="margin-top:20px;"><a href="/jobs">Browse all jobs</a></p>
+            <p style="color:#4b5563;line-height:1.7;">${escapeHtml(intro)}</p>
           </div>
           <aside>
             <section style="border:1px solid #e5e7eb;border-radius:8px;background:#fff;padding:18px;margin-bottom:18px;">
@@ -2025,8 +2031,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       </main>`;
   };
 
-  const injectServerLandingContent = (html: string, content: string) =>
-    html.replace(/<div id="root">[\s\S]*?<\/div>/, `<div id="root">${content}</div>`);
+  const injectServerLandingContent = (html: string, content: string, landingPath: string, jobs: LandingJob[]) => {
+    const snapshot = jsonLd({ ...createLandingData(landingPath, jobs), generatedAt: Date.now() });
+    return html
+      .replace(/<div id="root">[\s\S]*?<\/div>/, () => `<div id="root">${content}</div>`)
+      .replace(/<\/head>/, () => `<script id="landing-jobs-data" type="application/json">${snapshot}</script></head>`);
+  };
 
   const defaultRelatedKeywordLinks = [
     { label: 'Jobs in Somalia', href: '/jobs/country/somalia' },
@@ -2056,36 +2066,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const countryName = COUNTRY_DISPLAY_NAMES[countryParam];
       const countryDescription = COUNTRY_DESCRIPTIONS[countryParam];
       
-      // Get jobs for this country
-      const allJobs = await storage.getAllJobs();
-      const now = new Date();
-      const countryJobs = allJobs.filter(job => 
-        job.country.toLowerCase() === countryParam
-        && (!job.type || job.type === "job")
-        && job.status === "published"
-        && job.visibility !== "private"
-        && (!job.deadline || new Date(job.deadline) >= now)
-      );
-      
+      const landingPath = `/jobs/country/${countryParam}`;
+      if (req.path !== landingPath) return res.redirect(301, landingPath);
+      const countryJobs = await storage.getLandingJobs(getLandingFilter(landingPath)!);
+
       const pageUrl = `https://somkenjobs.com/jobs/country/${countryParam}`;
       // Broad country landing page. NGO/UN-specific terms are deliberately owned
       // by /ngo-jobs/<country> and /un-jobs/<country> to avoid keyword
       // cannibalisation — this page targets the general "jobs in <country>" intent.
-      const pageTitle = `Jobs in ${countryName} | ${countryJobs.length}+ Current Vacancies & Openings | Somken Jobs`;
-      const pageDescription = `Browse ${countryJobs.length}+ current job vacancies in ${countryName}. ${countryDescription} Find openings across health, education, engineering, WASH, logistics, and professional roles with direct application links.`;
+      const pageTitle = `Jobs in ${countryName} | Current Vacancies & Openings | Somken Jobs`;
+      const pageDescription = `Browse current job vacancies in ${countryName} across health, education, engineering, WASH, logistics, finance, and professional roles. Each listing includes application details.`;
       
-      // Read HTML template
-      const __dirname = path.dirname(fileURLToPath(import.meta.url));
-      const htmlPath = path.join(__dirname, '../dist/public/index.html');
-      let html = '';
-      
-      try {
-        html = fs.readFileSync(htmlPath, 'utf-8');
-      } catch (err) {
-        const devHtmlPath = path.join(__dirname, '../client/index.html');
-        html = fs.readFileSync(devHtmlPath, 'utf-8');
-      }
-      
+      let html = readSpaIndexHtml();
+
       // Replace meta tags
       html = html.replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(pageTitle)}</title>`);
       html = html.replace(/<meta name="title" content="[^"]*">/, `<meta name="title" content="${escapeHtml(pageTitle)}">`);
@@ -2097,6 +2090,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       html = html.replace(/<meta name="twitter:description" content="[^"]*">/, `<meta name="twitter:description" content="${escapeHtml(pageDescription)}">`);
       html = html.replace(/<meta name="twitter:url" content="[^"]*">/, `<meta name="twitter:url" content="${pageUrl}">`);
       html = html.replace(/<link rel="canonical" href="[^"]*">/, `<link rel="canonical" href="${pageUrl}">`);
+      html = html.replace(/(<link rel="alternate" hreflang="(?:en|x-default)" href=")[^"]*(">)/g, (_tag, start, end) => start + pageUrl + end);
       
       // Add collection structured data on list pages.
       const structuredData = {
@@ -2131,22 +2125,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
       
       const additionalTags = `
-    <script type="application/ld+json">${jsonLd(structuredData)}</script>
-    <script type="application/ld+json">${jsonLd(breadcrumbData)}</script>`;
+    <script data-landing-seo type="application/ld+json">${jsonLd(structuredData)}</script>
+    <script data-landing-seo type="application/ld+json">${jsonLd(breadcrumbData)}</script>`;
       
-      html = html.replace(/<\/head>/, `${additionalTags}\n  </head>`);
+      html = html.replace(/<\/head>/, () => `${additionalTags}\n  </head>`);
       html = injectServerLandingContent(html, renderServerLandingContent({
         h1: `Jobs in ${countryName}`,
         description: pageDescription,
         intro: `${countryDescription} Somken Jobs lists current vacancies in ${countryName} across health, education, engineering, WASH, logistics, finance, and professional roles with direct links to job details and application instructions. Use the related links to browse NGO- and UN-specific openings.`,
         jobs: countryJobs,
-        relatedLinks: defaultRelatedKeywordLinks,
+        relatedLinks: defaultRelatedKeywordLinks.filter(link => link.href !== landingPath),
         faqItems: [
           { question: `How often are jobs in ${countryName} updated?`, answer: 'Somken Jobs updates listings regularly from trusted sources and employer uploads, then removes expired or unavailable posts from public job pages.' },
           { question: `What types of jobs are listed in ${countryName}?`, answer: 'Listings include NGO, UN, humanitarian, development, health, education, protection, logistics, WASH, procurement, and professional roles.' },
           { question: 'How do I apply?', answer: 'Open a job detail page, review the deadline and requirements, then follow the official application instructions or employer link shown on the listing.' },
         ],
-      }));
+      }), landingPath, countryJobs);
       
       res.send(html);
     } catch (error) {
@@ -2189,41 +2183,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const sectorName = SECTOR_DISPLAY_NAMES[sectorParam];
       const sectorDescription = SECTOR_DESCRIPTIONS[sectorParam];
       
-      // Get jobs for this sector
-      const allJobs = await storage.getAllJobs();
-      const now = new Date();
-      const sectorSearchTerms = sectorParam === 'engineering'
-        ? ['engineer', 'engineering', 'civil works', 'infrastructure', 'construction', 'technical expert']
-        : [sectorParam.replace('-', ' ')];
-      const sectorJobs = allJobs.filter(job => {
-        const haystack = `${job.title || ''} ${job.organization || ''} ${job.sector || ''} ${job.description || ''}`.toLowerCase();
-        return sectorSearchTerms.some((term) => haystack.includes(term))
-          && (!job.type || job.type === "job")
-          && job.status === "published"
-          && job.visibility !== "private"
-          && (!job.deadline || new Date(job.deadline) >= now);
-      });
-      
+      const landingPath = `/jobs/sector/${sectorParam}`;
+      if (req.path !== landingPath) return res.redirect(301, landingPath);
+      const sectorJobs = await storage.getLandingJobs(getLandingFilter(landingPath)!);
+
       const pageUrl = `https://somkenjobs.com/jobs/sector/${sectorParam}`;
       const pageTitle = sectorParam === 'engineering'
-        ? `Engineering Jobs in Somalia & East Africa | ${sectorJobs.length}+ Openings | Somken Jobs`
-        : `${sectorName} Jobs in East Africa | ${sectorJobs.length}+ Humanitarian Positions | Somken Jobs`;
+        ? `Engineering Jobs in Somalia & East Africa | Current Openings | Somken Jobs`
+        : `${sectorName} Jobs in East Africa | Current Humanitarian Positions | Somken Jobs`;
       const pageDescription = sectorParam === 'engineering'
-        ? `Find ${sectorJobs.length}+ engineering jobs in Somalia and East Africa, including civil, infrastructure, WASH, construction, and project engineering vacancies.`
-        : `Find ${sectorJobs.length}+ ${sectorName.toLowerCase()} sector jobs across Kenya, Somalia, Ethiopia, and Djibouti. ${sectorDescription}`;
+        ? `Find current engineering jobs in Somalia and East Africa, including civil, infrastructure, WASH, construction, and project engineering vacancies.`
+        : `Find current ${sectorName.toLowerCase()} sector jobs across Kenya, Somalia, Ethiopia, and Djibouti. ${sectorDescription}`;
       
-      // Read HTML template
-      const __dirname = path.dirname(fileURLToPath(import.meta.url));
-      const htmlPath = path.join(__dirname, '../dist/public/index.html');
-      let html = '';
-      
-      try {
-        html = fs.readFileSync(htmlPath, 'utf-8');
-      } catch (err) {
-        const devHtmlPath = path.join(__dirname, '../client/index.html');
-        html = fs.readFileSync(devHtmlPath, 'utf-8');
-      }
-      
+      let html = readSpaIndexHtml();
+
       // Replace meta tags
       html = html.replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(pageTitle)}</title>`);
       html = html.replace(/<meta name="title" content="[^"]*">/, `<meta name="title" content="${escapeHtml(pageTitle)}">`);
@@ -2235,6 +2208,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       html = html.replace(/<meta name="twitter:description" content="[^"]*">/, `<meta name="twitter:description" content="${escapeHtml(pageDescription)}">`);
       html = html.replace(/<meta name="twitter:url" content="[^"]*">/, `<meta name="twitter:url" content="${pageUrl}">`);
       html = html.replace(/<link rel="canonical" href="[^"]*">/, `<link rel="canonical" href="${pageUrl}">`);
+      html = html.replace(/(<link rel="alternate" hreflang="(?:en|x-default)" href=")[^"]*(">)/g, (_tag, start, end) => start + pageUrl + end);
       
       // Add collection structured data on list pages.
       const structuredData = {
@@ -2268,22 +2242,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
       
       const additionalTags = `
-    <script type="application/ld+json">${jsonLd(structuredData)}</script>
-    <script type="application/ld+json">${jsonLd(breadcrumbData)}</script>`;
+    <script data-landing-seo type="application/ld+json">${jsonLd(structuredData)}</script>
+    <script data-landing-seo type="application/ld+json">${jsonLd(breadcrumbData)}</script>`;
       
-      html = html.replace(/<\/head>/, `${additionalTags}\n  </head>`);
+      html = html.replace(/<\/head>/, () => `${additionalTags}\n  </head>`);
       html = injectServerLandingContent(html, renderServerLandingContent({
         h1: sectorParam === 'engineering' ? 'Engineering Jobs in Somalia and East Africa' : `${sectorName} Jobs in East Africa`,
         description: pageDescription,
         intro: `${sectorDescription} Browse current ${sectorName.toLowerCase()} opportunities across Somalia, Kenya, and East Africa with NGOs, UN agencies, and development organizations.`,
         jobs: sectorJobs,
-        relatedLinks: defaultRelatedKeywordLinks,
+        relatedLinks: defaultRelatedKeywordLinks.filter(link => link.href !== landingPath),
         faqItems: [
           { question: `Who hires for ${sectorName.toLowerCase()} jobs in East Africa?`, answer: 'Common employers include international NGOs, local NGOs, UN agencies, public programs, and development contractors operating across Somalia, Kenya, and neighboring countries.' },
           { question: 'Are these jobs current?', answer: 'Somken Jobs filters public job pages to focus on published, active opportunities and uses the job sitemap to help search engines discover fresh listings.' },
           { question: 'Can I browse by country too?', answer: 'Yes. Use the related links for Somalia, Kenya, Mogadishu, Nairobi, NGO jobs, and UN jobs to narrow your search.' },
         ],
-      }));
+      }), landingPath, sectorJobs);
       
       res.send(html);
     } catch (error) {
@@ -2301,20 +2275,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).send('City not found');
       }
 
-      const allJobs = await storage.getAllJobs();
-      const now = new Date();
-      const cityJobs = allJobs.filter(job =>
-        String(job.location || '').toLowerCase().includes(cityParam)
-        && (!job.type || job.type === "job")
-        && job.status === "published"
-        && job.visibility !== "private"
-        && (!job.deadline || new Date(job.deadline) >= now)
-      );
+      const landingPath = `/jobs/city/${cityParam}`;
+      if (req.path !== landingPath) return res.redirect(301, landingPath);
+      const cityJobs = await storage.getLandingJobs(getLandingFilter(landingPath)!);
 
       const pageUrl = `https://somkenjobs.com/jobs/city/${cityParam}`;
       const pageTitle = `Jobs in ${cityConfig.name} | NGO, UN & Professional Vacancies | Somken Jobs`;
       const pageDescription = `Find current jobs in ${cityConfig.name}, ${cityConfig.country}, including NGO, UN, humanitarian, development, and professional vacancies. ${cityConfig.description}`;
-      let html = readIndexTemplate();
+      let html = readSpaIndexHtml();
 
       html = html.replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(pageTitle)}</title>`);
       html = html.replace(/<meta name="title" content="[^"]*">/, `<meta name="title" content="${escapeHtml(pageTitle)}">`);
@@ -2326,6 +2294,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       html = html.replace(/<meta name="twitter:description" content="[^"]*">/, `<meta name="twitter:description" content="${escapeHtml(pageDescription)}">`);
       html = html.replace(/<meta name="twitter:url" content="[^"]*">/, `<meta name="twitter:url" content="${pageUrl}">`);
       html = html.replace(/<link rel="canonical" href="[^"]*">/, `<link rel="canonical" href="${pageUrl}">`);
+      html = html.replace(/(<link rel="alternate" hreflang="(?:en|x-default)" href=")[^"]*(">)/g, (_tag, start, end) => start + pageUrl + end);
 
       const structuredData = {
         "@context": "https://schema.org",
@@ -2358,22 +2327,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
 
       const additionalTags = `
-    <script type="application/ld+json">${jsonLd(structuredData)}</script>
-    <script type="application/ld+json">${jsonLd(breadcrumbData)}</script>`;
+    <script data-landing-seo type="application/ld+json">${jsonLd(structuredData)}</script>
+    <script data-landing-seo type="application/ld+json">${jsonLd(breadcrumbData)}</script>`;
 
-      html = html.replace(/<\/head>/, `${additionalTags}\n  </head>`);
+      html = html.replace(/<\/head>/, () => `${additionalTags}\n  </head>`);
       html = injectServerLandingContent(html, renderServerLandingContent({
         h1: `Jobs in ${cityConfig.name}`,
         description: pageDescription,
         intro: `${cityConfig.description} Browse current job listings for ${cityConfig.name}, including NGO, UN, humanitarian, development, public-service, and professional opportunities.`,
         jobs: cityJobs,
-        relatedLinks: defaultRelatedKeywordLinks,
+        relatedLinks: defaultRelatedKeywordLinks.filter(link => link.href !== landingPath),
         faqItems: [
           { question: `What jobs are available in ${cityConfig.name}?`, answer: 'Available roles may include NGO program jobs, UN vacancies, operations roles, health and education jobs, procurement positions, technical roles, and local professional opportunities.' },
           { question: `Is ${cityConfig.name} good for NGO and UN jobs?`, answer: `${cityConfig.name} is an important location for regional employment. Somken Jobs groups city-specific listings so candidates can quickly find relevant openings.` },
           { question: 'How can I find new jobs faster?', answer: 'Check the city page regularly, browse related country and NGO pages, and review each job detail page for deadlines and official application steps.' },
         ],
-      }));
+      }), landingPath, cityJobs);
 
       res.send(html);
     } catch (error) {
@@ -2404,33 +2373,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get('/privacy', (_req, res) => res.redirect(301, '/privacy-policy'));
   app.get('/terms', (_req, res) => res.redirect(301, '/terms-of-service'));
 
-  const ngoTerms = ["ngo", "non-government", "non government", "humanitarian", "relief", "development", "un ", "unhcr", "unicef", "wfp", "who"];
-  const isPublicCurrentJob = (job: any) => {
-    const deadline = job.deadline ? new Date(job.deadline) : null;
-    return (!job.type || job.type === "job")
-      && job.status === "published"
-      && job.visibility !== "private"
-      && (!deadline || deadline >= new Date());
-  };
-  const matchesNgoJob = (job: any) => {
+  // Sitemap last-modified hints use existing lightweight sitemap entries.
+  const matchesOrganizationLanding = (job: { title?: string; organization?: string; description?: string; source?: string }, path: string) => {
+    const filter = getLandingFilter(path);
     const haystack = `${job.title || ""} ${job.organization || ""} ${job.description || ""} ${job.source || ""}`.toLowerCase();
-    return ngoTerms.some((term) => haystack.includes(term));
+    return filter?.kind === "organization" && filter.terms.some((term) => haystack.includes(term));
   };
-  const unTerms = ["un ", "un-", "unicef", "unhcr", "undp", "unops", "wfp", "who", "iom", "un women", "unfpa", "un-habitat", "un habitat", "unon", "unsos"];
-  const matchesUnJob = (job: any) => {
-    const haystack = `${job.title || ""} ${job.organization || ""} ${job.description || ""} ${job.source || ""}`.toLowerCase();
-    return unTerms.some((term) => haystack.includes(term));
-  };
-  const readIndexTemplate = () => {
-    const __dirname = path.dirname(fileURLToPath(import.meta.url));
-    const htmlPath = path.join(__dirname, '../dist/public/index.html');
-    try {
-      return fs.readFileSync(htmlPath, 'utf-8');
-    } catch {
-      const devHtmlPath = path.join(__dirname, '../client/index.html');
-      return fs.readFileSync(devHtmlPath, 'utf-8');
-    }
-  };
+  const matchesNgoJob = (job: { title?: string; organization?: string; description?: string; source?: string }) => matchesOrganizationLanding(job, "/ngo-jobs");
+  const matchesUnJob = (job: { title?: string; organization?: string; description?: string; source?: string }) => matchesOrganizationLanding(job, "/un-jobs");
 
   const keywordLandingPages: Record<string, {
     title: string;
@@ -2439,7 +2389,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     name: string;
     about: string[];
     breadcrumbName: string;
-    filter: (job: any) => boolean;
   }> = {
     '/ngo-jobs': {
       title: 'NGO Jobs in Somalia & Kenya | Humanitarian Careers | Somken Jobs',
@@ -2448,7 +2397,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       name: 'NGO Jobs in Somalia, Kenya, and East Africa',
       about: ['NGO jobs', 'humanitarian jobs', 'UN jobs', 'development jobs'],
       breadcrumbName: 'NGO Jobs',
-      filter: (job) => matchesNgoJob(job),
     },
     '/ngo-jobs/somalia': {
       title: 'NGO Jobs in Somalia | UN & Humanitarian Vacancies | Somken Jobs',
@@ -2457,7 +2405,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       name: 'NGO Jobs in Somalia',
       about: ['NGO jobs in Somalia', 'UN jobs Somalia', 'humanitarian jobs Somalia'],
       breadcrumbName: 'NGO Jobs in Somalia',
-      filter: (job) => job.country === 'Somalia' && matchesNgoJob(job),
     },
     '/ngo-jobs/kenya': {
       title: 'NGO Jobs in Kenya | UN, Humanitarian & Development Jobs | Somken Jobs',
@@ -2466,7 +2413,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       name: 'NGO Jobs in Kenya',
       about: ['NGO jobs in Kenya', 'UN jobs Kenya', 'humanitarian jobs Kenya', 'NGO jobs Nairobi'],
       breadcrumbName: 'NGO Jobs in Kenya',
-      filter: (job) => job.country === 'Kenya' && matchesNgoJob(job),
     },
     '/ngo-jobs/djibouti': {
       title: 'NGO Jobs in Djibouti | Humanitarian & Development Jobs | Somken Jobs',
@@ -2475,7 +2421,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       name: 'NGO Jobs in Djibouti',
       about: ['NGO jobs in Djibouti', 'humanitarian jobs Djibouti', 'development jobs Djibouti'],
       breadcrumbName: 'NGO Jobs in Djibouti',
-      filter: (job) => job.country === 'Djibouti' && matchesNgoJob(job),
     },
     '/un-jobs': {
       title: 'UN Jobs in Somalia, Kenya & East Africa | Somken Jobs',
@@ -2484,7 +2429,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       name: 'UN Jobs in Somalia, Kenya, and East Africa',
       about: ['UN jobs', 'United Nations jobs', 'UN vacancies', 'UN jobs in East Africa'],
       breadcrumbName: 'UN Jobs',
-      filter: (job) => matchesUnJob(job),
     },
     '/un-jobs/somalia': {
       title: 'UN Jobs in Somalia | United Nations Vacancies | Somken Jobs',
@@ -2493,7 +2437,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       name: 'UN Jobs in Somalia',
       about: ['UN jobs Somalia', 'United Nations vacancies Somalia', 'UN careers Somalia'],
       breadcrumbName: 'UN Jobs in Somalia',
-      filter: (job) => job.country === 'Somalia' && matchesUnJob(job),
     },
     '/un-jobs/kenya': {
       title: 'UN Jobs in Kenya | United Nations Vacancies in Nairobi | Somken Jobs',
@@ -2502,7 +2445,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       name: 'UN Jobs in Kenya',
       about: ['UN jobs Kenya', 'UN jobs Nairobi', 'United Nations vacancies Kenya'],
       breadcrumbName: 'UN Jobs in Kenya',
-      filter: (job) => job.country === 'Kenya' && matchesUnJob(job),
     },
     '/un-jobs/djibouti': {
       title: 'UN Jobs in Djibouti | United Nations Vacancies | Somken Jobs',
@@ -2511,7 +2453,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       name: 'UN Jobs in Djibouti',
       about: ['UN jobs Djibouti', 'United Nations vacancies Djibouti', 'UN careers Djibouti'],
       breadcrumbName: 'UN Jobs in Djibouti',
-      filter: (job) => job.country === 'Djibouti' && matchesUnJob(job),
     },
   };
 
@@ -2522,15 +2463,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return next();
       }
 
-      const config = keywordLandingPages[req.path];
+      const config = keywordLandingPages[req.path.toLowerCase().replace(/\/$/, "")];
       if (!config) {
         return next();
       }
 
-      const allJobs = await storage.getAllJobs();
-      const matchingJobs = allJobs.filter((job) => isPublicCurrentJob(job) && config.filter(job));
+      const landingPath = config.canonicalPath;
+      if (req.path !== landingPath) return res.redirect(301, landingPath);
+      const matchingJobs = await storage.getLandingJobs(getLandingFilter(landingPath)!);
       const pageUrl = `https://somkenjobs.com${config.canonicalPath}`;
-      let html = readIndexTemplate();
+      let html = readSpaIndexHtml();
 
       html = html.replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(config.title)}</title>`);
       html = html.replace(/<meta name="title" content="[^"]*">/, `<meta name="title" content="${escapeHtml(config.title)}">`);
@@ -2542,6 +2484,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       html = html.replace(/<meta name="twitter:description" content="[^"]*">/, `<meta name="twitter:description" content="${escapeHtml(config.description)}">`);
       html = html.replace(/<meta name="twitter:url" content="[^"]*">/, `<meta name="twitter:url" content="${pageUrl}">`);
       html = html.replace(/<link rel="canonical" href="[^"]*">/, `<link rel="canonical" href="${pageUrl}">`);
+      html = html.replace(/(<link rel="alternate" hreflang="(?:en|x-default)" href=")[^"]*(">)/g, (_tag, start, end) => start + pageUrl + end);
 
       const structuredData = {
         "@context": "https://schema.org",
@@ -2574,22 +2517,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
 
       const additionalTags = `
-    <script type="application/ld+json">${jsonLd(structuredData)}</script>
-    <script type="application/ld+json">${jsonLd(breadcrumbData)}</script>`;
+    <script data-landing-seo type="application/ld+json">${jsonLd(structuredData)}</script>
+    <script data-landing-seo type="application/ld+json">${jsonLd(breadcrumbData)}</script>`;
 
-      html = html.replace(/<\/head>/, `${additionalTags}\n  </head>`);
+      html = html.replace(/<\/head>/, () => `${additionalTags}\n  </head>`);
       html = injectServerLandingContent(html, renderServerLandingContent({
         h1: config.name,
         description: config.description,
         intro: `${config.name} collects current vacancies and related career opportunities from Somken Jobs. Use this page to compare employers, locations, deadlines, and job requirements before opening the full job page.`,
         jobs: matchingJobs,
-        relatedLinks: defaultRelatedKeywordLinks,
+        relatedLinks: defaultRelatedKeywordLinks.filter(link => link.href !== landingPath),
         faqItems: [
           { question: `What can I find on this ${config.breadcrumbName} page?`, answer: `This page focuses on ${config.about.join(', ')} and links to active job detail pages where you can review requirements and application instructions.` },
           { question: 'Are these official employer applications?', answer: 'Somken Jobs helps candidates discover and organize job listings. Always follow the official application link or instructions provided on the job detail page.' },
           { question: 'How often should I check back?', answer: 'New jobs are added regularly, and expired jobs are removed from public listings and the job sitemap when they are no longer available.' },
         ],
-      }));
+      }), landingPath, matchingJobs);
       res.send(html);
     } catch (error) {
       console.error('Error serving keyword landing page:', error);

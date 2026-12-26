@@ -4,12 +4,12 @@ import { Building2, MapPin, Calendar, ExternalLink, Bookmark, Briefcase, FileTex
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { type Job } from "@shared/schema";
+import type { LandingJob } from "@shared/jobLanding";
 import { generateJobSlug } from "@shared/utils";
 import { FaFacebook, FaWhatsapp, FaTwitter, FaLinkedin } from 'react-icons/fa';
 
 interface JobCardProps {
-  job: Job;
+  job: LandingJob;
 }
 
 export default function JobCard({ job }: JobCardProps) {
@@ -147,9 +147,9 @@ export default function JobCard({ job }: JobCardProps) {
               <Building2 className="mr-2 h-5 w-5 flex-shrink-0" />
               <span className="truncate-org">{job.organization}</span>
             </span>
-            <span className="flex items-center flex-shrink-0">
+            <span className="flex items-center min-w-0">
               <MapPin className="mr-2 h-5 w-5 flex-shrink-0" />
-              <span className="whitespace-nowrap">{job.location}</span>
+              <span className="break-words">{job.location}</span>
             </span>
             <span className="flex items-center flex-shrink-0">
               <Calendar className="mr-2 h-5 w-5 flex-shrink-0" />
