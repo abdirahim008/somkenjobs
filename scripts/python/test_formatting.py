@@ -1,6 +1,15 @@
 import unittest
 
-from scraper import plain_text_to_html, strip_html
+from scraper import detect_country, plain_text_to_html, strip_html
+
+
+class CountryTests(unittest.TestCase):
+    def test_ethiopian_and_kenyan_places_are_not_somalia(self):
+        for location in ("Gode", "Dollo Ado", "Somali Regional State Of Ethiopia", "Jigjiga", "Moyale", "Ethiopia"):
+            self.assertEqual(detect_country(location), "Ethiopia", location)
+        self.assertEqual(detect_country("Dadaab"), "Kenya")
+        for location in ("Dollow", "Somaliland", "Somalia/Kenya", "Puntland State Of Somalia", ""):
+            self.assertEqual(detect_country(location), "Somalia", location)
 
 
 class FormattingTests(unittest.TestCase):

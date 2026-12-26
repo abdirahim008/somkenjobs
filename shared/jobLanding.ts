@@ -21,7 +21,7 @@ export type LandingFilter =
   | { kind: "country"; country: string }
   | { kind: "city"; city: string }
   | { kind: "sector"; terms: string[] }
-  | { kind: "organization"; country?: string; terms: string[] };
+  | { kind: "organization"; country?: string; employerType: "un" | "ngo" };
 
 export function getLandingFilter(path: string): LandingFilter | undefined {
   const parts = path.split("/").slice(1);
@@ -45,11 +45,7 @@ export function getLandingFilter(path: string): LandingFilter | undefined {
   if ((first === "ngo-jobs" || first === "un-jobs") && (parts.length === 1 || (
     parts.length === 2 && organizationLandingCountries.some((value) => value === second)
   ))) {
-    // Maintain the existing editorial definitions across SSR and the browser.
-    const terms = first === "ngo-jobs"
-      ? ["ngo", "non-government", "non government", "humanitarian", "relief", "development", "un ", "unhcr", "unicef", "wfp", "who"]
-      : ["un ", "un-", "unicef", "unhcr", "undp", "unops", "wfp", "who", "iom", "un women", "unfpa", "un-habitat", "un habitat", "unon", "unsos"];
-    return { kind: "organization", country: second, terms };
+    return { kind: "organization", country: second, employerType: first === "un-jobs" ? "un" : "ngo" };
   }
 }
 
