@@ -11,6 +11,8 @@ import type { AddressInfo } from "node:net";
 import type { Job } from "../shared/schema";
 import { generateJobSlug } from "../shared/utils";
 import { createLandingData, getLandingFilter, LANDING_JOB_LIMIT } from "../shared/jobLanding";
+import { classifyEmployer } from "../server/utils/employerClassification";
+import { landingCountry, resolveJobCountry } from "../server/utils/jobCountry";
 
 process.env.NODE_ENV = "production";
 process.env.VERCEL = "1";
@@ -45,6 +47,11 @@ const fixtures: Job[] = [
   job(103, { title: "EXPIRED FIXTURE", deadline: new Date(2000, 0, 1) }),
   job(104, { title: "TENDER FIXTURE", type: "tender" }),
   job(105, { title: "KENYA FIXTURE", country: "Kenya", location: "Nairobi", organization: "UNICEF" }),
+  // Every fixture description says "humanitarian", so keyword matching would list them all.
+  job(107, { organization: "Save The Childrens International" }),
+  job(108, { organization: "CTG Global", description: "NGO and UN partner, UNICEF programme" }),
+  job(109, { organization: "World Food Programme (WFP)", location: "Gode" }),
+  job(110, { organization: "Danish Refugee Council (DRC)", location: "Somali Regional State Of Ethiopia" }),
   job(106, { title: "STALE UNDATED FIXTURE", datePosted: new Date(2000, 0, 1), deadline: null }),
 ];
 
@@ -85,8 +92,8 @@ test("public snapshot is bounded and explicitly excludes full/private fields", (
 
 test("SSR and API use identical counts and card rows; metadata is canonical", async () => {
   const routes = [
-    ["/jobs/country/somalia", 25], ["/jobs/city/hargeisa", 1],
-    ["/ngo-jobs/somalia", 24], ["/un-jobs/somalia", 1],
+    ["/jobs/country/somalia", 27], ["/jobs/country/ethiopia", 2], ["/jobs/city/hargeisa", 1],
+    ["/ngo-jobs/somalia", 1], ["/ngo-jobs", 2], ["/un-jobs", 3], ["/un-jobs/somalia", 1],
     ["/jobs/sector/engineering", 1], ["/un-jobs/kenya", 1],
     ["/jobs/country/djibouti", 0],
   ] as const;
@@ -140,4 +147,37 @@ test("public job detail structured data is retained while private/expired jobs r
   assert(!/"@type"\s*:\s*"JobPosting"/.test(expiredHtml));
   assert(/noindex/.test(expiredHtml));
   assert.equal((await fetch(base + "/jobs/" + generateJobSlug("PRIVATE FIXTURE", 101), { headers: { "User-Agent": "Googlebot" } })).status, 404);
+});
+
+test("employers are classified by reviewed name and alias, never by loose keywords", () => {
+  const cases = {
+    un: ["UNICEF", "UNWOMEN", "UN Women", "World Food Programme (WFP)", "Food And Agriculture Organization (FAO)", "International Organization for Migration",
+      "United Nations Human Rights (UNOHCHR)", "Resident Coordinator System (UNRCS)", "UN High Commissioner for Refugees", "UNVolunteers", "UNSOS"],
+    ngo: ["Save The Childrens International", "Medecins Sans Frontieres (MSF)", "Médecins Sans Frontières", "SRCS", "WARDI Relief &amp; Development Initiatives",
+      "Partnership For Pastoralists Development Association [PAPDA]", "Africa’s Voices Foundation", "NORWEGIAN REFUGEE COUNCIL", "Prosper Global"],
+    commercial: ["CTG Global", "DAI Global", "Dahabshiil Group", "Pharo Ventures", "Somalijobs Recruitment Service"],
+    intergovernmental: ["African Union", "World Bank", "IGAD"],
+    government: ["Federal Government Of Somalia", "GIZ"],
+  };
+  for (const [type, names] of Object.entries(cases)) for (const name of names) assert.equal(classifyEmployer(name), type, name);
+  for (const name of ["", "United Nations Association", "Humanitarian Trading Company", "UNICEF Supplies Ltd", "Whole Foods Relief"]) {
+    assert.equal(classifyEmployer(name), undefined, name);
+  }
+});
+
+test("country follows the duty station when it is unambiguous", () => {
+  const cases: Array<[string, string, string, string?]> = [
+    ["Gode", "Somalia", "Ethiopia"], ["Gode, Somalia", "Somalia", "Ethiopia"], ["Dollo Ado", "Somalia", "Ethiopia"],
+    ["Somali Regional State Of Ethiopia", "Somalia", "Ethiopia"], ["Jigjiga, Somali Region", "Somalia", "Ethiopia"],
+    ["Moyale", "Somalia", "Ethiopia"], ["Moyale", "Kenya", "Kenya"], ["Dadaab", "Somalia", "Kenya"], ["South Sudan", "Somalia", "South Sudan"],
+    // Somali towns and labels that only look similar stay where they are.
+    ["Dollow", "Somalia", "Somalia"], ["Wajale", "Somalia", "Somalia"], ["Somaliland", "Somalia", "Somalia"], ["Hargeysa", "Somaliland", "Somaliland"],
+    ["Somalia/Kenya", "Somalia", "Somalia"], ["Mogadishu/Nairobi", "Somalia", "Somalia"], ["Multiple Locations", "Somalia", "Somalia"],
+    // ReliefWeb's own country tags are kept: these adverts cover several countries.
+    ["Ethiopia", "Kenya", "Kenya", "reliefweb"], ["Nairobi, Somalia", "Somalia", "Somalia", "reliefweb"],
+  ];
+  for (const [location, country, expected, source] of cases) {
+    assert.equal(resolveJobCountry({ location, country, source }), expected, location);
+  }
+  assert.equal(landingCountry({ location: "East Africa", country: "Somalia" }), "East Africa");
 });

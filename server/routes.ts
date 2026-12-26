@@ -31,6 +31,8 @@ import {
 } from "./utils/ssrUtils";
 import { generateJobsListingSEOMetadata } from "@shared/seoUtils";
 import { jobsCache } from "./services/jobsCache";
+import { classifyEmployer } from "./utils/employerClassification";
+import { landingCountry } from "./utils/jobCountry";
 import { createLandingData, getLandingFilter, LANDING_JOB_LIMIT, type LandingJob } from "@shared/jobLanding";
 
 const JWT_SECRET = (() => {
@@ -2373,14 +2375,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get('/privacy', (_req, res) => res.redirect(301, '/privacy-policy'));
   app.get('/terms', (_req, res) => res.redirect(301, '/terms-of-service'));
 
-  // Sitemap last-modified hints use existing lightweight sitemap entries.
-  const matchesOrganizationLanding = (job: { title?: string; organization?: string; description?: string; source?: string }, path: string) => {
-    const filter = getLandingFilter(path);
-    const haystack = `${job.title || ""} ${job.organization || ""} ${job.description || ""} ${job.source || ""}`.toLowerCase();
-    return filter?.kind === "organization" && filter.terms.some((term) => haystack.includes(term));
-  };
-  const matchesNgoJob = (job: { title?: string; organization?: string; description?: string; source?: string }) => matchesOrganizationLanding(job, "/ngo-jobs");
-  const matchesUnJob = (job: { title?: string; organization?: string; description?: string; source?: string }) => matchesOrganizationLanding(job, "/un-jobs");
+  // Sitemap last-modified hints follow the same employer rules as the pages.
+  const matchesNgoJob = (job: { organization: string }) => classifyEmployer(job.organization) === "ngo";
+  const matchesUnJob = (job: { organization: string }) => classifyEmployer(job.organization) === "un";
 
   const keywordLandingPages: Record<string, {
     title: string;
@@ -2392,26 +2389,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
   }> = {
     '/ngo-jobs': {
       title: 'NGO Jobs in Somalia & Kenya | Humanitarian Careers | Somken Jobs',
-      description: 'Find NGO jobs, humanitarian vacancies, UN roles, and development careers across Somalia, Kenya, and East Africa. Updated with current openings from trusted sources.',
+      description: 'Find NGO jobs, humanitarian vacancies, nonprofit roles, and development careers across Somalia, Kenya, and East Africa. Updated with current openings from trusted sources.',
       canonicalPath: '/ngo-jobs',
       name: 'NGO Jobs in Somalia, Kenya, and East Africa',
-      about: ['NGO jobs', 'humanitarian jobs', 'UN jobs', 'development jobs'],
+      about: ['NGO jobs', 'humanitarian jobs', 'nonprofit jobs', 'development jobs'],
       breadcrumbName: 'NGO Jobs',
     },
     '/ngo-jobs/somalia': {
-      title: 'NGO Jobs in Somalia | UN & Humanitarian Vacancies | Somken Jobs',
-      description: 'Find current NGO jobs in Somalia, including humanitarian, UN, development, health, protection, WASH, logistics, and program vacancies.',
+      title: 'NGO Jobs in Somalia | Humanitarian & Development Jobs | Somken Jobs',
+      description: 'Find current NGO jobs in Somalia, including humanitarian, development, health, protection, WASH, logistics, and program vacancies.',
       canonicalPath: '/ngo-jobs/somalia',
       name: 'NGO Jobs in Somalia',
-      about: ['NGO jobs in Somalia', 'UN jobs Somalia', 'humanitarian jobs Somalia'],
+      about: ['NGO jobs in Somalia', 'nonprofit jobs Somalia', 'humanitarian jobs Somalia'],
       breadcrumbName: 'NGO Jobs in Somalia',
     },
     '/ngo-jobs/kenya': {
-      title: 'NGO Jobs in Kenya | UN, Humanitarian & Development Jobs | Somken Jobs',
-      description: 'Find current NGO jobs in Kenya, including UN roles, humanitarian vacancies, development jobs, and nonprofit opportunities in Nairobi and across Kenya.',
+      title: 'NGO Jobs in Kenya | Humanitarian & Development Jobs | Somken Jobs',
+      description: 'Find current NGO jobs in Kenya, including humanitarian vacancies, development jobs, and nonprofit opportunities in Nairobi and across Kenya.',
       canonicalPath: '/ngo-jobs/kenya',
       name: 'NGO Jobs in Kenya',
-      about: ['NGO jobs in Kenya', 'UN jobs Kenya', 'humanitarian jobs Kenya', 'NGO jobs Nairobi'],
+      about: ['NGO jobs in Kenya', 'humanitarian jobs Kenya', 'NGO jobs Nairobi'],
       breadcrumbName: 'NGO Jobs in Kenya',
     },
     '/ngo-jobs/djibouti': {
@@ -3023,6 +3020,7 @@ ${jsonLd(breadcrumbData)}
     const allJobs = await storage.getPublicJobSitemapEntries();
     return allJobs
       .filter(isGoogleIndexableJob)
+      .map((job) => ({ ...job, country: landingCountry(job) }))
       .sort((a, b) => new Date(getJobLastModified(b)).getTime() - new Date(getJobLastModified(a)).getTime());
   };
 

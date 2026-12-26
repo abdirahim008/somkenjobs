@@ -6,6 +6,17 @@ import { generateJobSlug } from "@shared/utils";
 import { jobsCache } from "./services/jobsCache";
 import { googleIndexing } from "./services/googleIndexing";
 import { isGoogleIndexableJob, STALE_JOB_AFTER_DAYS } from "./utils/googleJobs";
+import { classifyEmployer } from "./utils/employerClassification";
+import { landingCountry, resolveJobCountry } from "./utils/jobCountry";
+
+// Country and employer rules shared by both storage implementations, and so by
+// the server-rendered pages and the landing API.
+const applyLandingFilter = <T extends LandingJob & { source: string }>(rows: T[], filter: LandingFilter): T[] =>
+  rows
+    .map((row) => ({ ...row, country: landingCountry(row) }))
+    .filter((row) =>
+      (!("country" in filter) || !filter.country || row.country.toLowerCase() === filter.country)
+      && (filter.kind !== "organization" || classifyEmployer(row.organization) === filter.employerType));
 
 const notifyGoogleJobUpdated = (job: Job | undefined) => {
   if (!job || !googleIndexing.isConfigured()) return;
@@ -495,17 +506,14 @@ export class MemStorage implements IStorage {
   }
 
   async getLandingJobs(filter: LandingFilter): Promise<LandingJob[]> {
-    const jobs = await this.getAllJobs();
-    return jobs.filter((job) => {
+    const jobs = (await this.getAllJobs()).filter((job) => {
       if (!isGoogleIndexableJob(job)) return false;
-      if ("country" in filter && filter.country && job.country.toLowerCase() !== filter.country) return false;
-      if (filter.kind === "country") return true;
       if (filter.kind === "city") return job.location.toLowerCase().includes(filter.city);
-      const haystack = (filter.kind === "sector"
-        ? `${job.title} ${job.organization} ${job.sector || ""} ${job.description}`
-        : `${job.title} ${job.organization} ${job.description} ${job.source}`).toLowerCase();
+      if (filter.kind !== "sector") return true;
+      const haystack = `${job.title} ${job.organization} ${job.sector || ""} ${job.description}`.toLowerCase();
       return filter.terms.some((term) => haystack.includes(term));
     });
+    return applyLandingFilter(jobs, filter);
   }
 
   async getLightweightJobs(filters?: {
@@ -702,7 +710,7 @@ export class DatabaseStorage implements IStorage {
     const [job] = await db.select().from(jobs).where(eq(jobs.id, id));
     if (!job) return undefined;
     if (!skipPrivateCheck && job.visibility === 'private' && job.privateToken !== token) return undefined;
-    return job;
+    return { ...job, country: resolveJobCountry(job) };
   }
 
   async getJobByExternalId(externalId: string): Promise<Job | undefined> {
@@ -731,6 +739,7 @@ export class DatabaseStorage implements IStorage {
       source: insertJob.source || "user",
       externalId: insertJob.externalId || `user-${insertJob.createdBy}-${Date.now()}`,
       datePosted: insertJob.datePosted || new Date(),
+      country: resolveJobCountry(insertJob),
     };
     
     const [job] = await db
@@ -1099,8 +1108,9 @@ export class DatabaseStorage implements IStorage {
     }
   }
 
-  // Only fetch public card fields. Topic matching occurs in SQL rather than
-  // transferring full descriptions and rich HTML out of the database.
+  // Only fetch public card fields. Sector matching occurs in SQL rather than
+  // transferring full descriptions out of the database; country and employer
+  // rules need only the card fields, so they run on the small result set.
   async getLandingJobs(filter: LandingFilter): Promise<LandingJob[]> {
     const now = new Date();
     const latestUndatedCutoff = new Date(now);
@@ -1111,19 +1121,14 @@ export class DatabaseStorage implements IStorage {
       // structured deadline. Do not promote those as "current" here.
       or(isNotNull(jobs.deadline), gte(jobs.datePosted, latestUndatedCutoff)),
     ];
-    if ("country" in filter && filter.country) {
-      conditions.push(sql`lower(${jobs.country}) = ${filter.country}`);
-    }
     if (filter.kind === "city") {
       conditions.push(ilike(jobs.location, `%${filter.city}%`));
     }
-    if (filter.kind === "sector" || filter.kind === "organization") {
-      const haystack = filter.kind === "sector"
-        ? sql`concat_ws(' ', ${jobs.title}, ${jobs.organization}, ${jobs.sector}, ${jobs.description})`
-        : sql`concat_ws(' ', ${jobs.title}, ${jobs.organization}, ${jobs.description}, ${jobs.source})`;
+    if (filter.kind === "sector") {
+      const haystack = sql`concat_ws(' ', ${jobs.title}, ${jobs.organization}, ${jobs.sector}, ${jobs.description})`;
       conditions.push(or(...filter.terms.map((term) => sql`${haystack} ILIKE ${`%${term}%`}`)));
     }
-    return await db.select({
+    const rows: Array<LandingJob & { source: string }> = await db.select({
       id: jobs.id,
       title: jobs.title,
       organization: jobs.organization,
@@ -1133,7 +1138,9 @@ export class DatabaseStorage implements IStorage {
       deadline: jobs.deadline,
       sector: jobs.sector,
       type: jobs.type,
+      source: jobs.source,
     }).from(jobs).where(and(...conditions)).orderBy(desc(jobs.datePosted), desc(jobs.id));
+    return applyLandingFilter(rows, filter);
   }
 
   // Lightweight job methods for performance optimization

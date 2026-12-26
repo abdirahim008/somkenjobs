@@ -47,15 +47,21 @@ LOCATION_NAMES = {
 }
 
 # Country detection
+# Checked in order: the Ethiopian and Kenyan places come first because names like
+# "Somali Regional State Of Ethiopia" would otherwise fall through to Somalia.
 COUNTRY_MAP = {
+    'somali region': 'Ethiopia', 'gode': 'Ethiopia', 'jigjiga': 'Ethiopia',
+    'dollo ado': 'Ethiopia', 'dolo ado': 'Ethiopia', 'bombas': 'Ethiopia',
+    'moyale': 'Ethiopia', 'kebri': 'Ethiopia', 'addis ababa': 'Ethiopia',
+    'dadaab': 'Kenya', 'garissa': 'Kenya', 'wajir': 'Kenya', 'mandera': 'Kenya',
     'mogadishu': 'Somalia', 'hargeisa': 'Somalia', 'kismayo': 'Somalia',
     'baidoa': 'Somalia', 'garowe': 'Somalia', 'bosaso': 'Somalia',
     'jowhar': 'Somalia', 'beledweyne': 'Somalia', 'galkayo': 'Somalia',
     'berbera': 'Somalia', 'burao': 'Somalia', 'somaliland': 'Somalia',
     'puntland': 'Somalia', 'somalia': 'Somalia',
     'nairobi': 'Kenya', 'mombasa': 'Kenya', 'kenya': 'Kenya',
-    'kampala': 'Uganda', 'djibouti': 'Djibouti', 'jigjiga': 'Ethiopia',
-    'addis ababa': 'Ethiopia',
+    'kampala': 'Uganda', 'djibouti': 'Djibouti', 'ethiopia': 'Ethiopia',
+    'egypt': 'Egypt', 'south sudan': 'South Sudan', 'sudan': 'Sudan',
 }
 
 
@@ -69,7 +75,7 @@ def prettify_location(slug):
 def detect_country(location):
     if not location:
         return 'Somalia'
-    loc_lower = location.lower()
+    loc_lower = location.lower().replace('-', ' ')
     for kw, country in COUNTRY_MAP.items():
         if kw in loc_lower:
             return country
